@@ -1,5 +1,6 @@
 // Monthly and yearly summary. All counts are computed here (exact), no AI needed.
 import { db } from './db.js';
+import { icon } from './icons.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -66,7 +67,7 @@ export async function renderRollup(app, h, key) {
 
   app.replaceChildren(
     h('header', { class: 'top' },
-      h('a', { class: 'icon-btn', href: month ? `#rollup/${year}` : '#', 'aria-label': 'Back' }, '‹'),
+      h('a', { class: 'icon-btn', href: month ? `#rollup/${year}` : '#', 'aria-label': 'Back' }, icon('back')),
       h('h1', {}, title),
       month ? h('span') : yearPicker),
     h('main', { class: 'page style-dotted rollup' },

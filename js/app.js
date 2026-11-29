@@ -3,6 +3,7 @@ import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
 import { syncConfigured, currentUser, signIn, signUp, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
 import { renderRollup } from './rollup.js';
+import { icon } from './icons.js';
 import { printNote, shareText, downloadMarkdown } from './export.js';
 
 const app = document.getElementById('app');
@@ -75,7 +76,7 @@ async function renderList() {
       h('div', { class: 'card-date' }, fmtDate(n.date), n.type === 'study' ? ' · Study' : (n.service ? ' · ' + n.service : '')),
       h('div', { class: 'card-title' }, n.title || 'Untitled'),
       h('div', { class: 'card-meta' }, [n.speaker, n.verses.map(v => v.ref).slice(0, 3).join(', ')].filter(Boolean).join(' · ')),
-      n.cta && h('div', { class: 'card-cta' + (n.ctaDone ? ' done' : '') }, (n.ctaDone ? '✓ ' : '○ ') + n.cta));
+      n.cta && h('div', { class: 'card-cta' + (n.ctaDone ? ' done' : '') }, icon(n.ctaDone ? 'check' : 'circle'), n.cta));
   }
 
   const year = new Date().getFullYear();
@@ -85,8 +86,8 @@ async function renderList() {
     h('header', { class: 'top' },
       h('h1', {}, 'Sermon Notes'),
       h('div', {},
-        h('a', { class: 'icon-btn', href: '#rollup', 'aria-label': 'Monthly and yearly summary' }, '📊'),
-        h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, '⚙'))),
+        h('a', { class: 'icon-btn', href: '#rollup', 'aria-label': 'Monthly and yearly summary' }, icon('chart')),
+        h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, icon('settings')))),
     h('div', { class: 'stats' }, `${thisYear.length} sermon${thisYear.length === 1 ? '' : 's'} in ${year}`),
     h('input', { class: 'search', type: 'search', placeholder: 'Search notes, verses, speakers…', oninput: e => { query = e.target.value; draw(); } }),
     listEl,
@@ -172,11 +173,11 @@ async function renderEditor(id) {
     setlistEl.replaceChildren(...note.setlist.map((s, i) => h('div', { class: 'row song' },
       h('span', { class: 'num' }, `${i + 1}.`),
       h('input', { list: 'songs', placeholder: 'Song', ...bind(s, 'song') }),
-      h('button', { class: 'x', 'aria-label': 'Remove song', onclick: () => { note.setlist.splice(i, 1); drawSetlist(); save(); } }, '×'))));
+      h('button', { class: 'x', 'aria-label': 'Remove song', onclick: () => { note.setlist.splice(i, 1); drawSetlist(); save(); } }, icon('close')))));
   }
   drawSetlist();
   const setlistSec = isSermon && h('section', { class: 'sec' },
-    h('h2', {}, '♪ Setlist'), setlistEl,
+    h('h2', {}, icon('music'), 'Setlist'), setlistEl,
     h('button', { class: 'add', onclick: () => { note.setlist.push({ song: '', artist: '' }); drawSetlist(); save(); setlistEl.lastChild?.querySelector('input')?.focus(); } }, '+ song'));
 
   // Verses
@@ -199,7 +200,7 @@ async function renderEditor(id) {
       h('div', { class: 'tape' }),
       h('div', { class: 'verse-head' },
         h('strong', {}, v.ref), h('span', { class: 'tr' }, v.translation || ''),
-        h('button', { class: 'x', 'aria-label': 'Remove verse', onclick: () => { if (confirm(`Remove ${v.ref}?`)) { note.verses.splice(i, 1); drawVerses(); save(); } } }, '×')),
+        h('button', { class: 'x', 'aria-label': 'Remove verse', onclick: () => { if (confirm(`Remove ${v.ref}?`)) { note.verses.splice(i, 1); drawVerses(); save(); } } }, icon('close'))),
       textEl,
       pts,
       h('button', { class: 'add small', onclick: () => { v.points.push(''); drawPoints(); save(); pts.lastChild.querySelector('textarea').focus(); } }, '+ pointer'));
@@ -235,15 +236,15 @@ async function renderEditor(id) {
   }
   refInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addVerse(); } });
   const versesSec = h('section', { class: 'sec' },
-    h('h2', {}, '✝ Verses'), versesEl,
+    h('h2', {}, icon('cross'), 'Verses'), versesEl,
     h('div', { class: 'row add-verse' }, refInput, trSelect, h('button', { class: 'go', onclick: addVerse }, 'Add')));
 
   // Journal blocks (free notes, sketches, photos)
   const blocksEl = h('div', { class: 'blocks' });
   function blockEl(b, i) {
-    const remove = h('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { if (confirm('Remove this block?')) { note.blocks.splice(i, 1); drawBlocks(); save(); } } }, '×');
+    const remove = h('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { if (confirm('Remove this block?')) { note.blocks.splice(i, 1); drawBlocks(); save(); } } }, icon('close'));
     const move = h('div', { class: 'move' },
-      i > 0 && h('button', { 'aria-label': 'Move up', onclick: () => { [note.blocks[i - 1], note.blocks[i]] = [note.blocks[i], note.blocks[i - 1]]; drawBlocks(); save(); } }, '↑'),
+      i > 0 && h('button', { 'aria-label': 'Move up', onclick: () => { [note.blocks[i - 1], note.blocks[i]] = [note.blocks[i], note.blocks[i - 1]]; drawBlocks(); save(); } }, icon('up')),
       remove);
     if (b.kind === 'text') return h('div', { class: 'block text' }, move, grow({ placeholder: 'Write freely…', ...bind(b, 'text') }));
     if (b.kind === 'sketch') return h('div', { class: 'block' }, move, createSketchPad(b, save));
@@ -262,7 +263,7 @@ async function renderEditor(id) {
     e.target.value = '';
   } });
   const blocksSec = h('section', { class: 'sec' },
-    h('h2', {}, '✎ Notes & sketches'), blocksEl,
+    h('h2', {}, icon('pen'), 'Notes & sketches'), blocksEl,
     h('div', { class: 'row tools' },
       h('button', { class: 'add', onclick: () => { note.blocks.push({ id: newId(), kind: 'text', text: '' }); drawBlocks(); save(); blocksEl.lastChild.querySelector('textarea').focus(); } }, '+ text'),
       h('button', { class: 'add', onclick: () => { note.blocks.push({ id: newId(), kind: 'sketch', strokes: [] }); drawBlocks(); save(); } }, '+ sketch'),
@@ -282,11 +283,11 @@ async function renderEditor(id) {
     }));
   }
   drawTakeaways();
-  const takeSec = h('section', { class: 'sec' }, h('h2', {}, '★ Takeaways'), takeEl);
+  const takeSec = h('section', { class: 'sec' }, h('h2', {}, icon('star'), 'Takeaways'), takeEl);
 
   // CTA
   const ctaSec = h('section', { class: 'sec cta' },
-    h('h2', {}, '→ Call to action'),
+    h('h2', {}, icon('arrow'), 'Call to action'),
     h('label', { class: 'row cta-row' },
       h('input', { type: 'checkbox', checked: note.ctaDone, onchange: e => { note.ctaDone = e.target.checked; save(); } }),
       grow({ placeholder: 'What will I do this week?', ...bind(note, 'cta') })));
@@ -301,7 +302,7 @@ async function renderEditor(id) {
         grow({ class: 'q', placeholder: 'Question from the CGM guide…', ...bind(c, 'q') }),
         h('button', { class: 'x', 'aria-label': 'Remove question', onclick: () => {
           if ((c.q || c.mine || c.shared) && !confirm(`Remove Q${i + 1}?`)) return;
-          note.cgm.splice(i, 1); drawCgm(); save(); } }, '×')),
+          note.cgm.splice(i, 1); drawCgm(); save(); } }, icon('close'))),
       h('div', { class: 'cgm-label' }, 'My thoughts'),
       grow({ placeholder: 'What I think / will share…', ...bind(c, 'mine') }),
       h('div', { class: 'cgm-label' }, 'What others shared'),
@@ -309,7 +310,7 @@ async function renderEditor(id) {
   }
   drawCgm();
   const cgmSec = h('section', { class: 'sec' },
-    h('h2', {}, '☕ CGM'), cgmEl,
+    h('h2', {}, icon('cup'), 'CGM'), cgmEl,
     h('button', { class: 'add', onclick: () => { note.cgm.push({ q: '', mine: '', shared: '' }); drawCgm(); save(); cgmEl.lastChild.querySelector('textarea').focus(); } }, '+ question'));
 
   // References
@@ -318,30 +319,30 @@ async function renderEditor(id) {
     refsEl.replaceChildren(...note.references.map((r, i) => h('div', { class: 'row ref' },
       h('input', { placeholder: 'Book, article, podcast…', ...bind(r, 'label') }),
       h('input', { type: 'url', placeholder: 'Link (optional)', ...bind(r, 'url') }),
-      r.url && h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'open' }, '↗'),
-      h('button', { class: 'x', 'aria-label': 'Remove reference', onclick: () => { note.references.splice(i, 1); drawRefs(); save(); } }, '×'))));
+      r.url && h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'open', 'aria-label': 'Open link' }, icon('external')),
+      h('button', { class: 'x', 'aria-label': 'Remove reference', onclick: () => { note.references.splice(i, 1); drawRefs(); save(); } }, icon('close')))));
   }
   drawRefs();
   const refsSec = h('section', { class: 'sec' },
-    h('h2', {}, '📚 References'), refsEl,
+    h('h2', {}, icon('book'), 'References'), refsEl,
     h('button', { class: 'add', onclick: () => { note.references.push({ label: '', url: '' }); drawRefs(); save(); refsEl.lastChild.querySelector('input').focus(); } }, '+ reference'));
 
   // Tags + AI placeholder
   const tagsSec = h('section', { class: 'sec' },
-    h('h2', {}, '≡ Series'),
+    h('h2', {}, icon('layers'), 'Series'),
     h('input', { placeholder: 'e.g. Hebrews: Better', ...bind(note, 'series') }),
-    h('h2', {}, '# Tags'),
+    h('h2', {}, icon('tag'), 'Tags'),
     h('input', { placeholder: 'faith, prayer, identity', value: note.tags.join(', '), oninput: e => { note.tags = e.target.value.split(',').map(s => s.trim()).filter(Boolean); save(); } }),
     note.aiSummary && h('div', { class: 'ai' }, h('strong', {}, 'Summary: '), note.aiSummary));
 
   // Fixed header (title, date, speaker) always on top; everything else lives in tabs.
   const tabs = [
-    isSermon && { id: 'setlist', label: '♪ Setlist', secs: [setlistSec], filled: () => note.setlist.some(s => s.song) },
-    { id: 'verses', label: '✝ Verses', secs: [versesSec], filled: () => note.verses.length > 0 },
-    { id: 'notes', label: '✎ Notes', secs: [blocksSec], filled: () => note.blocks.length > 0 },
-    { id: 'takeaways', label: '★ Takeaways', secs: [takeSec, isSermon && ctaSec].filter(Boolean), filled: () => note.takeaways.some(Boolean) || !!note.cta },
-    isSermon && { id: 'cgm', label: '☕ CGM', secs: [cgmSec], filled: () => note.cgm.some(c => c.q || c.mine || c.shared) },
-    { id: 'more', label: '⋯ More', secs: [refsSec, tagsSec], filled: () => note.references.length > 0 || note.tags.length > 0 || !!note.series },
+    isSermon && { id: 'setlist', ic: 'music', label: 'Setlist', secs: [setlistSec], filled: () => note.setlist.some(s => s.song) },
+    { id: 'verses', ic: 'cross', label: 'Verses', secs: [versesSec], filled: () => note.verses.length > 0 },
+    { id: 'notes', ic: 'pen', label: 'Notes', secs: [blocksSec], filled: () => note.blocks.length > 0 },
+    { id: 'takeaways', ic: 'star', label: 'Takeaways', secs: [takeSec, isSermon && ctaSec].filter(Boolean), filled: () => note.takeaways.some(Boolean) || !!note.cta },
+    isSermon && { id: 'cgm', ic: 'cup', label: 'CGM', secs: [cgmSec], filled: () => note.cgm.some(c => c.q || c.mine || c.shared) },
+    { id: 'more', ic: 'more', label: 'More', secs: [refsSec, tagsSec], filled: () => note.references.length > 0 || note.tags.length > 0 || !!note.series },
   ].filter(Boolean);
   const body = h('div', { class: 'tab-body' });
   const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -350,7 +351,7 @@ async function renderEditor(id) {
     note.lastTab = t.id;
     tabBar.replaceChildren(...tabs.map(x => h('button', {
       role: 'tab', 'aria-selected': String(x.id === t.id), class: 'tab' + (x.id === t.id ? ' on' : '') + (x.filled() ? ' has' : ''),
-      onclick: () => { showTab(x.id); save(); } }, x.label)));
+      onclick: () => { showTab(x.id); save(); } }, icon(x.ic), x.label)));
     body.className = 'tab-body' + (t.id === 'more' ? '' : ' hide-first-h');
     body.replaceChildren(...t.secs);
     tabBar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -362,26 +363,26 @@ async function renderEditor(id) {
     const order = ['lined', 'dotted', 'plain'];
     note.pageStyle = order[(order.indexOf(note.pageStyle) + 1) % 3];
     page.className = 'page style-' + note.pageStyle; save(); toast(`Page: ${note.pageStyle}`);
-  } }, '▤');
+  } }, icon('page'));
   const exportBtn = h('button', { class: 'icon-btn', 'aria-label': 'Export this note', onclick: () => {
     const close = () => sheet.remove();
-    const item = (label, fn) => h('button', { class: 'sheet-item', onclick: async () => { close(); await fn(); } }, label);
+    const item = (ic, label, fn) => h('button', { class: 'sheet-item', onclick: async () => { close(); await fn(); } }, icon(ic), label);
     const sheet = h('div', { class: 'sheet-backdrop', onclick: e => { if (e.target === sheet) close(); } },
       h('div', { class: 'sheet' },
         h('div', { class: 'sheet-title' }, 'Export this note'),
-        item('📄 Save as PDF / Print', () => printNote(note)),
-        item('💬 Share as text', async () => { const r = await shareText(note); if (r === 'copied') toast('Copied to clipboard'); }),
-        item('⬇ Download as Markdown file', () => downloadMarkdown(note)),
+        item('pdf', 'Save as PDF / Print', () => printNote(note)),
+        item('message', 'Share as text', async () => { const r = await shareText(note); if (r === 'copied') toast('Copied to clipboard'); }),
+        item('download', 'Download as Markdown file', () => downloadMarkdown(note)),
         h('button', { class: 'sheet-item cancel', onclick: close }, 'Cancel')));
     document.body.append(sheet);
-  } }, '⤴');
+  } }, icon('share'));
   const delBtn = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete note', onclick: async () => {
     if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); await recordDeletion(note.id); location.hash = ''; }
-  } }, '🗑');
+  } }, icon('trash'));
 
   app.replaceChildren(
     h('header', { class: 'top' },
-      h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'),
+      h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, icon('back')),
       status,
       h('div', {}, exportBtn, styleBtn, delBtn)),
     page);
@@ -407,7 +408,7 @@ async function renderSettings() {
   } });
 
   app.replaceChildren(
-    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'), h('h1', {}, 'Settings'), h('span')),
+    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, icon('back')), h('h1', {}, 'Settings'), h('span')),
     h('main', { class: 'page style-plain settings' },
       await accountSection(),
       h('section', { class: 'sec' },

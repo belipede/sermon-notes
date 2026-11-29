@@ -226,3 +226,25 @@ button { cursor: pointer; }
   .print-note figcaption { font-size: 9pt; color: #666; }
   @page { margin: 16mm; }
 }
+
+/* Line icons */
+.ico-wrap { display: inline-flex; flex: none; }
+.ico { width: 1em; height: 1em; display: block; }
+.icon-btn .ico { width: 25px; height: 25px; }
+.icon-btn.danger .ico { width: 23px; height: 23px; }
+.sec h2 { display: flex; align-items: center; gap: 8px; }
+.sec h2 .ico { width: 22px; height: 22px; }
+.tab { display: inline-flex; align-items: center; gap: 6px; }
+.tab .ico { width: 17px; height: 17px; }
+.sheet-item { display: flex; align-items: center; gap: 12px; }
+.sheet-item .ico { width: 21px; height: 21px; color: var(--accent); }
+.sheet-item.cancel { justify-content: center; }
+.card-cta { display: flex; align-items: center; gap: 6px; }
+.card-cta .ico { width: 15px; height: 15px; }
+.x { display: inline-flex; align-items: center; justify-content: center; }
+.x .ico { width: 18px; height: 18px; }
+.block .move button { display: inline-flex; align-items: center; justify-content: center; }
+.block .move .ico { width: 17px; height: 17px; }
+.ref .open { display: inline-flex; align-items: center; }
+.ref .open .ico { width: 18px; height: 18px; }
+.sketch-tools button .ico { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; }

@@ -1,3 +1,4 @@
+import { iconSvg } from './icons.js';
 // Finger-friendly sketch pad. Strokes are saved as JSON so they stay crisp and editable.
 export const PEN_COLORS = ['#2b2b2b', '#1f4e9c', '#b3261e', '#2e7d32', '#e0a100'];
 
@@ -15,12 +16,14 @@ export function createSketchPad(block, onChange) {
   let current = null;
   let drawing = false; // toggled so finger-scrolling still works on phone
 
-  const toggle = button('✎ Draw', () => {
+  const toggle = button('', () => {
     drawing = !drawing;
     toggle.classList.toggle('on', drawing);
-    toggle.textContent = drawing ? '✋ Scroll' : '✎ Draw';
+    setToggle();
     canvas.style.touchAction = drawing ? 'none' : 'pan-y';
   });
+  const setToggle = () => { toggle.innerHTML = iconSvg(drawing ? 'hand' : 'pen') + (drawing ? ' Scroll' : ' Draw'); };
+  setToggle();
   tools.append(toggle);
   PEN_COLORS.forEach(c => {
     const b = button('', () => { tool = { color: c, width: 2.5, mode: 'pen' }; mark(b); });
