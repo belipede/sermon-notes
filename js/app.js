@@ -389,6 +389,7 @@ async function renderSettings() {
       const { notes } = JSON.parse(await f.text());
       for (const n of notes) await db.putNote(n);
       toast(`Imported ${notes.length} notes`);
+      scheduleSync(500);
     } catch { toast("That file isn't a valid export"); }
   } });
 
