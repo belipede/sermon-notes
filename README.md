@@ -11,6 +11,7 @@ A personal sermon notes and Bible journal web app (PWA) for 2027. Phone-first, w
 - Lined / dotted / plain paper, handwriting fonts, dark mode for service
 - Offline: notes saved on the device (IndexedDB); app cached by a service worker
 - Search, JSON export / import
+- Per-note export (⤴ in a note): PDF via print, share as text, or Markdown file
 
 ## Bible translations
 KJV, WEB, ASV, BBE, YLT work with no setup (bible-api.com).

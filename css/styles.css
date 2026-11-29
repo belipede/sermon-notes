@@ -195,3 +195,34 @@ button { cursor: pointer; }
 .month-n { font-size: 14px; line-height: 18px; }
 .month-l { position: absolute; bottom: 0; font-size: 13px; font-family: var(--clean); }
 .take-list a { color: inherit; text-decoration: none; }
+
+/* Export sheet */
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 30; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { width: 100%; max-width: 520px; background: var(--card); border-radius: 16px 16px 0 0; padding: 10px 12px calc(env(safe-area-inset-bottom) + 12px);
+  font-family: var(--clean); }
+.sheet-title { text-align: center; color: var(--ink-soft); font-size: 14px; padding: 4px 0 8px; }
+.sheet-item { display: block; width: 100%; text-align: left; border: 0; background: none; font-size: 17px; padding: 14px 10px;
+  border-top: 1px solid rgba(0,0,0,.08); color: var(--ink); line-height: 1.2; }
+.sheet-item.cancel { text-align: center; color: var(--accent); font-weight: 600; }
+
+/* Printable note (PDF export) */
+#print-host { display: none; }
+@media print {
+  body { background: #fff !important; }
+  body > *:not(#print-host) { display: none !important; }
+  #print-host { display: block; }
+  .print-note { font-family: Georgia, 'Times New Roman', serif; color: #222; font-size: 11.5pt; line-height: 1.45; }
+  .print-note h1 { font-family: 'Caveat', cursive; font-size: 30pt; margin: 0 0 2pt; line-height: 1.1; }
+  .print-note .meta { color: #666; font-size: 10pt; margin: 0 0 12pt; }
+  .print-note h2 { font-family: 'Caveat', cursive; color: #1f4e9c; font-size: 18pt; margin: 14pt 0 4pt; border-bottom: 1px solid #c9d8ea; }
+  .print-note h3 { font-size: 12pt; margin: 8pt 0 2pt; }
+  .print-note h3 small { color: #888; font-weight: normal; font-size: 9pt; }
+  .print-note blockquote { margin: 2pt 0 4pt; padding-left: 8pt; border-left: 3px solid #ecd696; color: #555; font-style: italic; }
+  .print-note ul, .print-note ol { margin: 2pt 0; padding-left: 16pt; }
+  .print-note .pv { break-inside: avoid; }
+  .print-note .pre { white-space: pre-wrap; }
+  .print-note figure { margin: 8pt 0; break-inside: avoid; }
+  .print-note img { max-width: 100%; max-height: 380px; }
+  .print-note figcaption { font-size: 9pt; color: #666; }
+  @page { margin: 16mm; }
+}

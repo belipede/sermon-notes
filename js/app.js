@@ -3,6 +3,7 @@ import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
 import { syncConfigured, currentUser, signIn, signUp, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
 import { renderRollup } from './rollup.js';
+import { printNote, shareText, downloadMarkdown } from './export.js';
 
 const app = document.getElementById('app');
 let settings = { serviceTypes: ['Zone Service', 'Arrow Service', 'Main Service'], translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
@@ -362,6 +363,18 @@ async function renderEditor(id) {
     note.pageStyle = order[(order.indexOf(note.pageStyle) + 1) % 3];
     page.className = 'page style-' + note.pageStyle; save(); toast(`Page: ${note.pageStyle}`);
   } }, '▤');
+  const exportBtn = h('button', { class: 'icon-btn', 'aria-label': 'Export this note', onclick: () => {
+    const close = () => sheet.remove();
+    const item = (label, fn) => h('button', { class: 'sheet-item', onclick: async () => { close(); await fn(); } }, label);
+    const sheet = h('div', { class: 'sheet-backdrop', onclick: e => { if (e.target === sheet) close(); } },
+      h('div', { class: 'sheet' },
+        h('div', { class: 'sheet-title' }, 'Export this note'),
+        item('📄 Save as PDF / Print', () => printNote(note)),
+        item('💬 Share as text', async () => { const r = await shareText(note); if (r === 'copied') toast('Copied to clipboard'); }),
+        item('⬇ Download as Markdown file', () => downloadMarkdown(note)),
+        h('button', { class: 'sheet-item cancel', onclick: close }, 'Cancel')));
+    document.body.append(sheet);
+  } }, '⤴');
   const delBtn = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete note', onclick: async () => {
     if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); await recordDeletion(note.id); location.hash = ''; }
   } }, '🗑');
@@ -370,7 +383,7 @@ async function renderEditor(id) {
     h('header', { class: 'top' },
       h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'),
       status,
-      h('div', {}, styleBtn, delBtn)),
+      h('div', {}, exportBtn, styleBtn, delBtn)),
     page);
   window.scrollTo(0, 0);
 }
