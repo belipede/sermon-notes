@@ -65,6 +65,7 @@ export function blankNote(type = 'sermon') {
     cta: '',
     ctaDone: false,
     references: [],     // [{label, url}]
+    cgm: [],            // CGM discussion: [{q, mine, shared}]
     tags: [],
     aiSummary: '',
     aiThemes: [],

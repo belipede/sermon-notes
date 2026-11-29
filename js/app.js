@@ -62,7 +62,7 @@ async function renderList() {
 
   function draw() {
     const q = query.toLowerCase();
-    const shown = notes.filter(n => !q || JSON.stringify([n.title, n.speaker, n.series, n.verses.map(v => v.ref + v.points.join(' ')), n.takeaways, n.tags, n.blocks.map(b => b.text || b.caption || '')]).toLowerCase().includes(q));
+    const shown = notes.filter(n => !q || JSON.stringify([n.title, n.speaker, n.series, n.verses.map(v => v.ref + v.points.join(' ')), n.takeaways, n.tags, n.blocks.map(b => b.text || b.caption || ''), (n.cgm || []).map(c => [c.q, c.mine, c.shared])]).toLowerCase().includes(q));
     listEl.replaceChildren(...(shown.length ? shown.map(card) : [h('p', { class: 'empty' }, notes.length ? 'No notes match.' : 'No notes yet. Tap + to start your first page.')]));
   }
 
@@ -284,6 +284,27 @@ async function renderEditor(id) {
       h('input', { type: 'checkbox', checked: note.ctaDone, onchange: e => { note.ctaDone = e.target.checked; save(); } }),
       grow({ placeholder: 'What will I do this week?', ...bind(note, 'cta') })));
 
+  // CGM (small group after service): questions, my answer, what others shared
+  note.cgm = note.cgm || [];
+  const cgmEl = h('div', { class: 'cgm' });
+  function drawCgm() {
+    cgmEl.replaceChildren(...note.cgm.map((c, i) => h('div', { class: 'cgm-q' },
+      h('div', { class: 'row' },
+        h('span', { class: 'qnum' }, `Q${i + 1}`),
+        grow({ class: 'q', placeholder: 'Question from the CGM guide…', ...bind(c, 'q') }),
+        h('button', { class: 'x', 'aria-label': 'Remove question', onclick: () => {
+          if ((c.q || c.mine || c.shared) && !confirm(`Remove Q${i + 1}?`)) return;
+          note.cgm.splice(i, 1); drawCgm(); save(); } }, '×')),
+      h('div', { class: 'cgm-label' }, 'My thoughts'),
+      grow({ placeholder: 'What I think / will share…', ...bind(c, 'mine') }),
+      h('div', { class: 'cgm-label' }, 'What others shared'),
+      grow({ placeholder: 'Insights from the group…', ...bind(c, 'shared') }))));
+  }
+  drawCgm();
+  const cgmSec = h('section', { class: 'sec' },
+    h('h2', {}, '☕ CGM'), cgmEl,
+    h('button', { class: 'add', onclick: () => { note.cgm.push({ q: '', mine: '', shared: '' }); drawCgm(); save(); cgmEl.lastChild.querySelector('textarea').focus(); } }, '+ question'));
+
   // References
   const refsEl = h('div', { class: 'refs' });
   function drawRefs() {
@@ -312,6 +333,7 @@ async function renderEditor(id) {
     { id: 'verses', label: '✝ Verses', secs: [versesSec], filled: () => note.verses.length > 0 },
     { id: 'notes', label: '✎ Notes', secs: [blocksSec], filled: () => note.blocks.length > 0 },
     { id: 'takeaways', label: '★ Takeaways', secs: [takeSec, isSermon && ctaSec].filter(Boolean), filled: () => note.takeaways.some(Boolean) || !!note.cta },
+    isSermon && { id: 'cgm', label: '☕ CGM', secs: [cgmSec], filled: () => note.cgm.some(c => c.q || c.mine || c.shared) },
     { id: 'more', label: '⋯ More', secs: [refsSec, tagsSec], filled: () => note.references.length > 0 || note.tags.length > 0 || !!note.series },
   ].filter(Boolean);
   const body = h('div', { class: 'tab-body' });

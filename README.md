@@ -6,6 +6,7 @@ A personal sermon notes and Bible journal web app (PWA) for 2027. Phone-first, w
 - Sermon and study notes: date, service, title, speaker, series, setlist
 - Verse lookup ("heb 11:1-3") with pointer notes under each verse
 - Journal blocks: free text, finger sketches (pen colours, highlighter, eraser), photos
+- CGM tab: discussion questions with my thoughts and what others shared
 - Takeaways, call to action with a done tick, references, tags
 - Lined / dotted / plain paper, handwriting fonts, dark mode for service
 - Offline: notes saved on the device (IndexedDB); app cached by a service worker
