@@ -1,5 +1,5 @@
 // Offline support: app files are cached so the app opens with no signal.
-const CACHE = 'sermon-notes-v1';
+const CACHE = 'sermon-notes-v2';
 const APP_FILES = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/db.js', 'js/bible.js', 'js/sketch.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

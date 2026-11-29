@@ -3,7 +3,7 @@ import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
 
 const app = document.getElementById('app');
-let settings = { translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
+let settings = { serviceTypes: ['Zone Service', 'Arrow Service', 'Main Service'], translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
 
 // ---------- helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -68,7 +68,7 @@ async function renderList() {
 
   function card(n) {
     return h('a', { class: 'card', href: '#note/' + n.id },
-      h('div', { class: 'card-date' }, fmtDate(n.date), n.type === 'study' ? ' · Study' : ''),
+      h('div', { class: 'card-date' }, fmtDate(n.date), n.type === 'study' ? ' · Study' : (n.service ? ' · ' + n.service : '')),
       h('div', { class: 'card-title' }, n.title || 'Untitled'),
       h('div', { class: 'card-meta' }, [n.speaker, n.verses.map(v => v.ref).slice(0, 3).join(', ')].filter(Boolean).join(' · ')),
       n.cta && h('div', { class: 'card-cta' + (n.ctaDone ? ' done' : '') }, (n.ctaDone ? '✓ ' : '○ ') + n.cta));
@@ -96,7 +96,7 @@ async function createNote(type) {
   if (type === 'sermon') {
     // Prefill speaker/service from the most recent sermon to save typing.
     const last = (await db.allNotes()).filter(x => x.type === 'sermon').sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (last) n.service = last.service;
+    if (last && !settings.serviceTypes.length) n.service = last.service;
   }
   await db.putNote(n);
   location.hash = 'note/' + n.id;
@@ -124,17 +124,37 @@ async function renderEditor(id) {
   const bind = (obj, key) => ({ value: obj[key] || '', oninput: e => { obj[key] = e.target.value; save(); } });
 
   const page = h('main', { class: 'page style-' + note.pageStyle });
+
+  // Service type: pick from a customisable list (edit it in Settings, or add one here).
+  function serviceSelect() {
+    if (!note.service) { note.service = settings.serviceTypes[0] || ''; save(); }
+    const opts = [...new Set([...settings.serviceTypes, note.service].filter(Boolean))];
+    const sel = h('select', { class: 'service', 'aria-label': 'Service type', onchange: e => {
+      if (e.target.value === '__new') {
+        const name = (prompt('New service type') || '').trim();
+        if (name) {
+          if (!settings.serviceTypes.includes(name)) { settings.serviceTypes.push(name); db.putSetting('prefs', settings); }
+          note.service = name; save();
+        }
+        sel.replaceWith(serviceSelect());
+        return;
+      }
+      note.service = e.target.value; save();
+    } },
+      opts.map(o => h('option', { value: o, selected: o === note.service }, o)),
+      h('option', { value: '__new' }, '+ New type…'));
+    return sel;
+  }
   const isSermon = note.type === 'sermon';
 
   // Header
   const header = h('section', { class: 'sec head' },
     h('div', { class: 'row' },
       h('input', { type: 'date', class: 'date', ...bind(note, 'date') }),
-      isSermon && h('input', { class: 'service', placeholder: 'Service (e.g. Sun 9am)', ...bind(note, 'service') })),
+      isSermon && serviceSelect()),
     grow({ class: 'title', placeholder: isSermon ? 'Sermon title' : 'Study topic', ...bind(note, 'title') }),
     h('div', { class: 'row' },
-      isSermon && h('input', { list: 'speakers', placeholder: 'Speaker', ...bind(note, 'speaker') }),
-      h('input', { placeholder: 'Series', ...bind(note, 'series') })),
+      h('input', { list: 'speakers', placeholder: isSermon ? 'Speaker' : 'Source (optional)', ...bind(note, 'speaker') })),
     h('datalist', { id: 'speakers' }, speakers.map(s => h('option', { value: s }))),
     h('datalist', { id: 'songs' }, songs.map(s => h('option', { value: s }))),
   );
@@ -280,11 +300,34 @@ async function renderEditor(id) {
 
   // Tags + AI placeholder
   const tagsSec = h('section', { class: 'sec' },
+    h('h2', {}, '≡ Series'),
+    h('input', { placeholder: 'e.g. Hebrews: Better', ...bind(note, 'series') }),
     h('h2', {}, '# Tags'),
     h('input', { placeholder: 'faith, prayer, identity', value: note.tags.join(', '), oninput: e => { note.tags = e.target.value.split(',').map(s => s.trim()).filter(Boolean); save(); } }),
     note.aiSummary && h('div', { class: 'ai' }, h('strong', {}, 'Summary: '), note.aiSummary));
 
-  page.append(header, setlistSec, versesSec, blocksSec, takeSec, isSermon && ctaSec, refsSec, tagsSec);
+  // Fixed header (title, date, speaker) always on top; everything else lives in tabs.
+  const tabs = [
+    isSermon && { id: 'setlist', label: '♪ Setlist', secs: [setlistSec], filled: () => note.setlist.some(s => s.song) },
+    { id: 'verses', label: '✝ Verses', secs: [versesSec], filled: () => note.verses.length > 0 },
+    { id: 'notes', label: '✎ Notes', secs: [blocksSec], filled: () => note.blocks.length > 0 },
+    { id: 'takeaways', label: '★ Takeaways', secs: [takeSec, isSermon && ctaSec].filter(Boolean), filled: () => note.takeaways.some(Boolean) || !!note.cta },
+    { id: 'more', label: '⋯ More', secs: [refsSec, tagsSec], filled: () => note.references.length > 0 || note.tags.length > 0 || !!note.series },
+  ].filter(Boolean);
+  const body = h('div', { class: 'tab-body' });
+  const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
+  function showTab(id) {
+    const t = tabs.find(x => x.id === id) || tabs[0];
+    note.lastTab = t.id;
+    tabBar.replaceChildren(...tabs.map(x => h('button', {
+      role: 'tab', 'aria-selected': String(x.id === t.id), class: 'tab' + (x.id === t.id ? ' on' : '') + (x.filled() ? ' has' : ''),
+      onclick: () => { showTab(x.id); save(); } }, x.label)));
+    body.className = 'tab-body' + (t.id === 'more' ? '' : ' hide-first-h');
+    body.replaceChildren(...t.secs);
+    tabBar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+  showTab(note.lastTab || (isSermon ? 'setlist' : 'verses'));
+  page.append(header, tabBar, body);
 
   const styleBtn = h('button', { class: 'icon-btn', 'aria-label': 'Page style', onclick: () => {
     const order = ['lined', 'dotted', 'plain'];
@@ -332,6 +375,11 @@ async function renderSettings() {
         h('label', {}, 'Theme ',
           h('select', { onchange: e => { settings.theme = e.target.value; applyPrefs(); db.putSetting('prefs', settings); } },
             ['light', 'dark'].map(t => h('option', { value: t, selected: settings.theme === t }, t === 'light' ? 'Paper' : 'Dark (for service)'))))),
+      h('section', { class: 'sec' },
+        h('h2', {}, 'Service types'),
+        h('p', { class: 'hint' }, 'One per line. The first one is the default for new sermons.'),
+        (() => { const t = h('textarea', { class: 'service-types', rows: 4, value: settings.serviceTypes.join('\n'), oninput: e => {
+          settings.serviceTypes = e.target.value.split('\n').map(x => x.trim()).filter(Boolean); db.putSetting('prefs', settings); } }); return t; })()),
       h('section', { class: 'sec' },
         h('h2', {}, 'Bible'),
         h('label', {}, 'Default translation ',

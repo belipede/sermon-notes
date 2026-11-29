@@ -95,7 +95,6 @@ button { cursor: pointer; }
 ::placeholder { color: var(--ink-soft); opacity: .55; }
 .head .title { font-size: 34px; font-weight: 700; line-height: 40px; }
 .head .date { font-family: var(--clean); font-size: 15px; color: var(--ink-soft); }
-.head .service { font-size: 18px; color: var(--ink-soft); text-align: right; }
 .num { color: var(--ink-soft); min-width: 22px; }
 
 .x { border: 0; background: none; color: var(--ink-soft); font-size: 22px; width: 36px; height: 36px; flex: none; }
@@ -157,3 +156,18 @@ button { cursor: pointer; }
   .page { max-width: 720px; margin: 16px auto 80px; }
   .list { max-width: 720px; margin: 0 auto; }
 }
+
+/* Tabs under the fixed header */
+.tabs { position: sticky; top: calc(env(safe-area-inset-top) + 57px); z-index: 4; display: flex; gap: 6px; overflow-x: auto;
+  margin: 4px -14px 12px -42px; padding: 8px 14px 8px 42px; background: var(--paper); border-bottom: 1px solid rgba(0,0,0,.08);
+  scrollbar-width: none; }
+.page.style-plain .tabs { margin-left: -16px; padding-left: 16px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; border: 1px solid rgba(0,0,0,.12); background: var(--card); color: var(--ink-soft); border-radius: 18px;
+  padding: 2px 14px; font-size: 19px; line-height: 30px; position: relative; }
+.tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.tab.has:not(.on)::after { content: ''; position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.head { padding-bottom: 2px; }
+.head .service { font-size: 18px; color: var(--accent); text-align: right; max-width: 55%; }
+.settings .service-types { width: 100%; border: 1px dashed var(--ink-soft); border-radius: 6px; padding: 4px 8px; background: transparent; }
+.hide-first-h > .sec:first-child > h2:first-child { display: none; }
