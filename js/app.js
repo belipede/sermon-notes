@@ -1,0 +1,356 @@
+import { db, blankNote, newId } from './db.js';
+import { lookup, TRANSLATIONS, parseRef } from './bible.js';
+import { createSketchPad, compressImage } from './sketch.js';
+
+const app = document.getElementById('app');
+let settings = { translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
+
+// ---------- helpers ----------
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(k));
+  return el;
+}
+
+// Textarea that grows with its content (feels like writing on a page).
+function grow(attrs) {
+  const t = h('textarea', { rows: 1, ...attrs });
+  const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+  t.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+  return t;
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  return new Date(iso + 'T00:00').toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function toast(msg) {
+  const t = h('div', { class: 'toast' }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2200);
+}
+
+function applyPrefs() {
+  document.body.dataset.font = settings.font;
+  document.body.dataset.theme = settings.theme;
+}
+
+// ---------- router ----------
+async function route() {
+  const hash = location.hash.slice(1);
+  if (hash.startsWith('note/')) return renderEditor(hash.slice(5));
+  if (hash === 'settings') return renderSettings();
+  return renderList();
+}
+window.addEventListener('hashchange', route);
+
+// ---------- list ----------
+async function renderList() {
+  const notes = (await db.allNotes()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.updatedAt - a.updatedAt);
+  let query = '';
+  const listEl = h('div', { class: 'list' });
+
+  function draw() {
+    const q = query.toLowerCase();
+    const shown = notes.filter(n => !q || JSON.stringify([n.title, n.speaker, n.series, n.verses.map(v => v.ref + v.points.join(' ')), n.takeaways, n.tags, n.blocks.map(b => b.text || b.caption || '')]).toLowerCase().includes(q));
+    listEl.replaceChildren(...(shown.length ? shown.map(card) : [h('p', { class: 'empty' }, notes.length ? 'No notes match.' : 'No notes yet. Tap + to start your first page.')]));
+  }
+
+  function card(n) {
+    return h('a', { class: 'card', href: '#note/' + n.id },
+      h('div', { class: 'card-date' }, fmtDate(n.date), n.type === 'study' ? ' · Study' : ''),
+      h('div', { class: 'card-title' }, n.title || 'Untitled'),
+      h('div', { class: 'card-meta' }, [n.speaker, n.verses.map(v => v.ref).slice(0, 3).join(', ')].filter(Boolean).join(' · ')),
+      n.cta && h('div', { class: 'card-cta' + (n.ctaDone ? ' done' : '') }, (n.ctaDone ? '✓ ' : '○ ') + n.cta));
+  }
+
+  const year = new Date().getFullYear();
+  const thisYear = notes.filter(n => n.type === 'sermon' && (n.date || '').startsWith(String(year)));
+
+  app.replaceChildren(
+    h('header', { class: 'top' },
+      h('h1', {}, 'Sermon Notes'),
+      h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, '⚙')),
+    h('div', { class: 'stats' }, `${thisYear.length} sermon${thisYear.length === 1 ? '' : 's'} in ${year}`),
+    h('input', { class: 'search', type: 'search', placeholder: 'Search notes, verses, speakers…', oninput: e => { query = e.target.value; draw(); } }),
+    listEl,
+    h('div', { class: 'fab-row' },
+      h('button', { class: 'fab secondary', onclick: () => createNote('study') }, '+ Study'),
+      h('button', { class: 'fab', onclick: () => createNote('sermon') }, '+ Sermon')),
+  );
+  draw();
+}
+
+async function createNote(type) {
+  const n = blankNote(type);
+  if (type === 'sermon') {
+    // Prefill speaker/service from the most recent sermon to save typing.
+    const last = (await db.allNotes()).filter(x => x.type === 'sermon').sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (last) n.service = last.service;
+  }
+  await db.putNote(n);
+  location.hash = 'note/' + n.id;
+}
+
+// ---------- editor ----------
+async function renderEditor(id) {
+  const note = await db.getNote(id);
+  if (!note) { location.hash = ''; return; }
+  const allNotes = await db.allNotes();
+  const speakers = [...new Set(allNotes.map(n => n.speaker).filter(Boolean))];
+  const songs = [...new Set(allNotes.flatMap(n => n.setlist.map(s => s.song)).filter(Boolean))];
+
+  let saveTimer;
+  const status = h('span', { class: 'save-status' }, 'Saved');
+  function save() {
+    status.textContent = 'Saving…';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      note.updatedAt = Date.now();
+      await db.putNote(note);
+      status.textContent = 'Saved';
+    }, 500);
+  }
+  const bind = (obj, key) => ({ value: obj[key] || '', oninput: e => { obj[key] = e.target.value; save(); } });
+
+  const page = h('main', { class: 'page style-' + note.pageStyle });
+  const isSermon = note.type === 'sermon';
+
+  // Header
+  const header = h('section', { class: 'sec head' },
+    h('div', { class: 'row' },
+      h('input', { type: 'date', class: 'date', ...bind(note, 'date') }),
+      isSermon && h('input', { class: 'service', placeholder: 'Service (e.g. Sun 9am)', ...bind(note, 'service') })),
+    grow({ class: 'title', placeholder: isSermon ? 'Sermon title' : 'Study topic', ...bind(note, 'title') }),
+    h('div', { class: 'row' },
+      isSermon && h('input', { list: 'speakers', placeholder: 'Speaker', ...bind(note, 'speaker') }),
+      h('input', { placeholder: 'Series', ...bind(note, 'series') })),
+    h('datalist', { id: 'speakers' }, speakers.map(s => h('option', { value: s }))),
+    h('datalist', { id: 'songs' }, songs.map(s => h('option', { value: s }))),
+  );
+
+  // Setlist
+  const setlistEl = h('div', { class: 'setlist' });
+  function drawSetlist() {
+    setlistEl.replaceChildren(...note.setlist.map((s, i) => h('div', { class: 'row song' },
+      h('span', { class: 'num' }, `${i + 1}.`),
+      h('input', { list: 'songs', placeholder: 'Song', ...bind(s, 'song') }),
+      h('button', { class: 'x', 'aria-label': 'Remove song', onclick: () => { note.setlist.splice(i, 1); drawSetlist(); save(); } }, '×'))));
+  }
+  drawSetlist();
+  const setlistSec = isSermon && h('section', { class: 'sec' },
+    h('h2', {}, '♪ Setlist'), setlistEl,
+    h('button', { class: 'add', onclick: () => { note.setlist.push({ song: '', artist: '' }); drawSetlist(); save(); setlistEl.lastChild?.querySelector('input')?.focus(); } }, '+ song'));
+
+  // Verses
+  const versesEl = h('div', { class: 'verses' });
+  function verseCard(v, i) {
+    const pts = h('ul', { class: 'points' });
+    function drawPoints() {
+      pts.replaceChildren(...v.points.map((p, j) => {
+        const t = grow({ value: p, placeholder: j === 0 ? 'Notes on this verse…' : '', oninput: e => { v.points[j] = e.target.value; save(); } });
+        t.addEventListener('keydown', e => {
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); v.points.splice(j + 1, 0, ''); drawPoints(); save(); pts.children[j + 1].querySelector('textarea').focus(); }
+          if (e.key === 'Backspace' && !t.value && v.points.length > 1) { e.preventDefault(); v.points.splice(j, 1); drawPoints(); save(); pts.children[Math.max(0, j - 1)].querySelector('textarea').focus(); }
+        });
+        return h('li', {}, t);
+      }));
+    }
+    drawPoints();
+    const textEl = h('blockquote', { class: 'verse-text' }, v.text || '');
+    return h('div', { class: 'verse' },
+      h('div', { class: 'tape' }),
+      h('div', { class: 'verse-head' },
+        h('strong', {}, v.ref), h('span', { class: 'tr' }, v.translation || ''),
+        h('button', { class: 'x', 'aria-label': 'Remove verse', onclick: () => { if (confirm(`Remove ${v.ref}?`)) { note.verses.splice(i, 1); drawVerses(); save(); } } }, '×')),
+      textEl,
+      pts,
+      h('button', { class: 'add small', onclick: () => { v.points.push(''); drawPoints(); save(); pts.lastChild.querySelector('textarea').focus(); } }, '+ pointer'));
+  }
+  function drawVerses() { versesEl.replaceChildren(...note.verses.map(verseCard)); }
+  drawVerses();
+
+  const refInput = h('input', { class: 'ref-input', placeholder: 'Add verse: heb 11:1-3', enterkeyhint: 'go' });
+  const trSelect = h('select', { class: 'tr-select', onchange: e => { settings.translation = e.target.value; db.putSetting('prefs', settings); } },
+    TRANSLATIONS.map(t => h('option', { value: t.id, selected: t.id === settings.translation }, t.id === 'CUSTOM' ? 'Other' : t.id)));
+  async function addVerse() {
+    const raw = refInput.value.trim();
+    if (!raw) return;
+    const parsed = parseRef(raw);
+    if (!parsed) { toast("Couldn't read that reference. Try 'heb 11:1-3'."); return; }
+    let tr = settings.translation;
+    const needsKey = TRANSLATIONS.find(t => t.id === tr)?.provider === 'apibible';
+    if (needsKey && !(settings.apiBibleKey && (tr === 'NKJV' ? settings.nkjvBibleId : settings.customBibleId))) {
+      tr = 'KJV';
+      toast('NKJV needs an API.Bible key in Settings. Using KJV for now.');
+    }
+    const v = { id: newId(), ref: parsed.label, text: 'Looking up…', translation: tr, points: [''] };
+    note.verses.push(v); refInput.value = ''; drawVerses(); save();
+    try {
+      const r = await lookup(raw, tr, settings);
+      v.text = r.text;
+    } catch (err) {
+      v.text = '';
+      toast(navigator.onLine ? err.message : 'Offline: verse added, text will need a lookup later');
+    }
+    drawVerses(); save();
+    versesEl.lastChild?.querySelector('.points textarea')?.focus();
+  }
+  refInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addVerse(); } });
+  const versesSec = h('section', { class: 'sec' },
+    h('h2', {}, '✝ Verses'), versesEl,
+    h('div', { class: 'row add-verse' }, refInput, trSelect, h('button', { class: 'go', onclick: addVerse }, 'Add')));
+
+  // Journal blocks (free notes, sketches, photos)
+  const blocksEl = h('div', { class: 'blocks' });
+  function blockEl(b, i) {
+    const remove = h('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { if (confirm('Remove this block?')) { note.blocks.splice(i, 1); drawBlocks(); save(); } } }, '×');
+    const move = h('div', { class: 'move' },
+      i > 0 && h('button', { 'aria-label': 'Move up', onclick: () => { [note.blocks[i - 1], note.blocks[i]] = [note.blocks[i], note.blocks[i - 1]]; drawBlocks(); save(); } }, '↑'),
+      remove);
+    if (b.kind === 'text') return h('div', { class: 'block text' }, move, grow({ placeholder: 'Write freely…', ...bind(b, 'text') }));
+    if (b.kind === 'sketch') return h('div', { class: 'block' }, move, createSketchPad(b, save));
+    if (b.kind === 'photo') return h('figure', { class: 'block photo' }, move,
+      h('img', { src: b.photo, alt: b.caption || 'Photo' }),
+      h('input', { class: 'caption', placeholder: 'Caption', ...bind(b, 'caption') }));
+  }
+  function drawBlocks() { blocksEl.replaceChildren(...note.blocks.map(blockEl)); }
+  drawBlocks();
+  const photoInput = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      note.blocks.push({ id: newId(), kind: 'photo', photo: await compressImage(f), caption: '' });
+      drawBlocks(); save();
+    } catch { toast("Couldn't load that photo"); }
+    e.target.value = '';
+  } });
+  const blocksSec = h('section', { class: 'sec' },
+    h('h2', {}, '✎ Notes & sketches'), blocksEl,
+    h('div', { class: 'row tools' },
+      h('button', { class: 'add', onclick: () => { note.blocks.push({ id: newId(), kind: 'text', text: '' }); drawBlocks(); save(); blocksEl.lastChild.querySelector('textarea').focus(); } }, '+ text'),
+      h('button', { class: 'add', onclick: () => { note.blocks.push({ id: newId(), kind: 'sketch', strokes: [] }); drawBlocks(); save(); } }, '+ sketch'),
+      h('button', { class: 'add', onclick: () => photoInput.click() }, '+ photo'),
+      photoInput));
+
+  // Takeaways
+  const takeEl = h('ol', { class: 'takeaways' });
+  function drawTakeaways() {
+    takeEl.replaceChildren(...note.takeaways.map((t, i) => {
+      const ta = grow({ value: t, placeholder: 'What stuck with you?', oninput: e => { note.takeaways[i] = e.target.value; save(); } });
+      ta.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); note.takeaways.splice(i + 1, 0, ''); drawTakeaways(); save(); takeEl.children[i + 1].querySelector('textarea').focus(); }
+        if (e.key === 'Backspace' && !ta.value && note.takeaways.length > 1) { e.preventDefault(); note.takeaways.splice(i, 1); drawTakeaways(); save(); }
+      });
+      return h('li', {}, ta);
+    }));
+  }
+  drawTakeaways();
+  const takeSec = h('section', { class: 'sec' }, h('h2', {}, '★ Takeaways'), takeEl);
+
+  // CTA
+  const ctaSec = h('section', { class: 'sec cta' },
+    h('h2', {}, '→ Call to action'),
+    h('label', { class: 'row cta-row' },
+      h('input', { type: 'checkbox', checked: note.ctaDone, onchange: e => { note.ctaDone = e.target.checked; save(); } }),
+      grow({ placeholder: 'What will I do this week?', ...bind(note, 'cta') })));
+
+  // References
+  const refsEl = h('div', { class: 'refs' });
+  function drawRefs() {
+    refsEl.replaceChildren(...note.references.map((r, i) => h('div', { class: 'row ref' },
+      h('input', { placeholder: 'Book, article, podcast…', ...bind(r, 'label') }),
+      h('input', { type: 'url', placeholder: 'Link (optional)', ...bind(r, 'url') }),
+      r.url && h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'open' }, '↗'),
+      h('button', { class: 'x', 'aria-label': 'Remove reference', onclick: () => { note.references.splice(i, 1); drawRefs(); save(); } }, '×'))));
+  }
+  drawRefs();
+  const refsSec = h('section', { class: 'sec' },
+    h('h2', {}, '📚 References'), refsEl,
+    h('button', { class: 'add', onclick: () => { note.references.push({ label: '', url: '' }); drawRefs(); save(); refsEl.lastChild.querySelector('input').focus(); } }, '+ reference'));
+
+  // Tags + AI placeholder
+  const tagsSec = h('section', { class: 'sec' },
+    h('h2', {}, '# Tags'),
+    h('input', { placeholder: 'faith, prayer, identity', value: note.tags.join(', '), oninput: e => { note.tags = e.target.value.split(',').map(s => s.trim()).filter(Boolean); save(); } }),
+    note.aiSummary && h('div', { class: 'ai' }, h('strong', {}, 'Summary: '), note.aiSummary));
+
+  page.append(header, setlistSec, versesSec, blocksSec, takeSec, isSermon && ctaSec, refsSec, tagsSec);
+
+  const styleBtn = h('button', { class: 'icon-btn', 'aria-label': 'Page style', onclick: () => {
+    const order = ['lined', 'dotted', 'plain'];
+    note.pageStyle = order[(order.indexOf(note.pageStyle) + 1) % 3];
+    page.className = 'page style-' + note.pageStyle; save(); toast(`Page: ${note.pageStyle}`);
+  } }, '▤');
+  const delBtn = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete note', onclick: async () => {
+    if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); location.hash = ''; }
+  } }, '🗑');
+
+  app.replaceChildren(
+    h('header', { class: 'top' },
+      h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'),
+      status,
+      h('div', {}, styleBtn, delBtn)),
+    page);
+  window.scrollTo(0, 0);
+}
+
+// ---------- settings ----------
+async function renderSettings() {
+  const bind = key => ({ value: settings[key] || '', oninput: e => { settings[key] = e.target.value; db.putSetting('prefs', settings); } });
+  const exportBtn = h('button', { class: 'add', onclick: async () => {
+    const data = JSON.stringify({ exportedAt: new Date().toISOString(), notes: await db.allNotes() }, null, 1);
+    const a = h('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: `sermon-notes-${new Date().toISOString().slice(0, 10)}.json` });
+    a.click();
+  } }, 'Export all notes (JSON)');
+  const importInput = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const { notes } = JSON.parse(await f.text());
+      for (const n of notes) await db.putNote(n);
+      toast(`Imported ${notes.length} notes`);
+    } catch { toast("That file isn't a valid export"); }
+  } });
+
+  app.replaceChildren(
+    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'), h('h1', {}, 'Settings'), h('span')),
+    h('main', { class: 'page style-plain settings' },
+      h('section', { class: 'sec' },
+        h('h2', {}, 'Look'),
+        h('label', {}, 'Writing font ',
+          h('select', { onchange: e => { settings.font = e.target.value; applyPrefs(); db.putSetting('prefs', settings); } },
+            ['hand', 'neat', 'clean'].map(f => h('option', { value: f, selected: settings.font === f }, { hand: 'Handwritten (Caveat)', neat: 'Neat hand (Patrick Hand)', clean: 'Clean (system)' }[f])))),
+        h('label', {}, 'Theme ',
+          h('select', { onchange: e => { settings.theme = e.target.value; applyPrefs(); db.putSetting('prefs', settings); } },
+            ['light', 'dark'].map(t => h('option', { value: t, selected: settings.theme === t }, t === 'light' ? 'Paper' : 'Dark (for service)'))))),
+      h('section', { class: 'sec' },
+        h('h2', {}, 'Bible'),
+        h('label', {}, 'Default translation ',
+          h('select', { onchange: e => { settings.translation = e.target.value; db.putSetting('prefs', settings); } },
+            TRANSLATIONS.map(t => h('option', { value: t.id, selected: t.id === settings.translation }, t.name)))),
+        h('p', { class: 'hint' }, 'KJV, WEB, ASV, BBE and YLT work with no setup. NKJV needs a free key from scripture.api.bible and the NKJV Bible ID shown in your API.Bible dashboard.'),
+        h('label', {}, 'API.Bible key ', h('input', { type: 'password', autocomplete: 'off', ...bind('apiBibleKey') })),
+        h('label', {}, 'NKJV Bible ID ', h('input', { ...bind('nkjvBibleId') })),
+        h('label', {}, 'Other Bible ID ', h('input', { ...bind('customBibleId') }))),
+      h('section', { class: 'sec' },
+        h('h2', {}, 'Backup'),
+        h('p', { class: 'hint' }, 'Notes are saved on this phone. Cloud sync is coming next; until then, export now and then.'),
+        exportBtn, ' ', h('button', { class: 'add', onclick: () => importInput.click() }, 'Import'), importInput)));
+}
+
+// ---------- boot ----------
+(async () => {
+  settings = { ...settings, ...((await db.getSetting('prefs')) || {}) };
+  applyPrefs();
+  route();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+})();
