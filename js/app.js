@@ -1,6 +1,8 @@
 import { db, blankNote, newId } from './db.js';
 import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
+import { syncConfigured, currentUser, sendCode, verifyCode, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
+import { renderRollup } from './rollup.js';
 
 const app = document.getElementById('app');
 let settings = { serviceTypes: ['Zone Service', 'Arrow Service', 'Main Service'], translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
@@ -50,6 +52,7 @@ async function route() {
   const hash = location.hash.slice(1);
   if (hash.startsWith('note/')) return renderEditor(hash.slice(5));
   if (hash === 'settings') return renderSettings();
+  if (hash.startsWith('rollup')) return renderRollup(app, h, hash.split('/')[1]);
   return renderList();
 }
 window.addEventListener('hashchange', route);
@@ -80,7 +83,9 @@ async function renderList() {
   app.replaceChildren(
     h('header', { class: 'top' },
       h('h1', {}, 'Sermon Notes'),
-      h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, '⚙')),
+      h('div', {},
+        h('a', { class: 'icon-btn', href: '#rollup', 'aria-label': 'Monthly and yearly summary' }, '📊'),
+        h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, '⚙'))),
     h('div', { class: 'stats' }, `${thisYear.length} sermon${thisYear.length === 1 ? '' : 's'} in ${year}`),
     h('input', { class: 'search', type: 'search', placeholder: 'Search notes, verses, speakers…', oninput: e => { query = e.target.value; draw(); } }),
     listEl,
@@ -119,6 +124,7 @@ async function renderEditor(id) {
       note.updatedAt = Date.now();
       await db.putNote(note);
       status.textContent = 'Saved';
+      scheduleSync();
     }, 500);
   }
   const bind = (obj, key) => ({ value: obj[key] || '', oninput: e => { obj[key] = e.target.value; save(); } });
@@ -357,7 +363,7 @@ async function renderEditor(id) {
     page.className = 'page style-' + note.pageStyle; save(); toast(`Page: ${note.pageStyle}`);
   } }, '▤');
   const delBtn = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete note', onclick: async () => {
-    if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); location.hash = ''; }
+    if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); await recordDeletion(note.id); location.hash = ''; }
   } }, '🗑');
 
   app.replaceChildren(
@@ -389,6 +395,7 @@ async function renderSettings() {
   app.replaceChildren(
     h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, '‹'), h('h1', {}, 'Settings'), h('span')),
     h('main', { class: 'page style-plain settings' },
+      await accountSection(),
       h('section', { class: 'sec' },
         h('h2', {}, 'Look'),
         h('label', {}, 'Writing font ',
@@ -413,8 +420,43 @@ async function renderSettings() {
         h('label', {}, 'Other Bible ID ', h('input', { ...bind('customBibleId') }))),
       h('section', { class: 'sec' },
         h('h2', {}, 'Backup'),
-        h('p', { class: 'hint' }, 'Notes are saved on this phone. Cloud sync is coming next; until then, export now and then.'),
+        h('p', { class: 'hint' }, 'Notes always save on this phone first. Export a copy now and then as an extra backup.'),
         exportBtn, ' ', h('button', { class: 'add', onclick: () => importInput.click() }, 'Import'), importInput)));
+}
+
+// ---------- cloud sync account ----------
+async function accountSection() {
+  const sec = h('section', { class: 'sec' }, h('h2', {}, 'Cloud sync'));
+  if (!syncConfigured()) { sec.append(h('p', { class: 'hint' }, 'Cloud sync is not set up yet.')); return sec; }
+  const user = await currentUser();
+  if (user) {
+    const last = await db.getSetting('lastSyncedAt');
+    const info = h('p', { class: 'hint' }, `Signed in as ${user.email}. Last synced: ${last ? new Date(last).toLocaleString('en-SG') : 'never'}.`);
+    sec.append(info,
+      h('button', { class: 'add', onclick: async () => {
+        try { const r = await syncNow(); toast(r.skipped ? 'Offline: will sync later' : `Synced (${r.pushed} up, ${r.pulled} down)`); renderSettings(); }
+        catch (e) { toast('Sync failed: ' + e.message); }
+      } }, 'Sync now'), ' ',
+      h('button', { class: 'add', onclick: async () => { if (confirm('Sign out? Notes stay on this phone.')) { await signOut(); renderSettings(); } } }, 'Sign out'));
+    return sec;
+  }
+  const email = h('input', { type: 'email', placeholder: 'you@email.com', autocomplete: 'email' });
+  const code = h('input', { inputmode: 'numeric', placeholder: '6-digit code', autocomplete: 'one-time-code' });
+  const step2 = h('div', { hidden: true },
+    h('label', {}, 'Code from email ', code),
+    h('button', { class: 'add', onclick: async () => {
+      try { await verifyCode(email.value.trim(), code.value.trim()); toast('Signed in and synced'); renderSettings(); }
+      catch (e) { toast('That code did not work: ' + e.message); }
+    } }, 'Verify'));
+  sec.append(
+    h('p', { class: 'hint' }, 'Sign in to back up your notes and sync them across devices. We email you a one-time code.'),
+    h('label', {}, 'Email ', email),
+    h('button', { class: 'add', onclick: async () => {
+      try { await sendCode(email.value.trim()); step2.hidden = false; toast('Code sent. Check your email.'); code.focus(); }
+      catch (e) { toast('Could not send code: ' + e.message); }
+    } }, 'Send code'),
+    step2);
+  return sec;
 }
 
 // ---------- boot ----------
@@ -422,5 +464,7 @@ async function renderSettings() {
   settings = { ...settings, ...((await db.getSetting('prefs')) || {}) };
   applyPrefs();
   route();
+  onSynced(({ pulled }) => { if (pulled && !location.hash.startsWith('#note/')) route(); });
+  syncNow().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
 })();
