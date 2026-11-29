@@ -1,7 +1,7 @@
 import { db, blankNote, newId } from './db.js';
 import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
-import { syncConfigured, currentUser, sendCode, verifyCode, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
+import { syncConfigured, currentUser, signIn, signUp, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
 import { renderRollup } from './rollup.js';
 
 const app = document.getElementById('app');
@@ -441,21 +441,20 @@ async function accountSection() {
     return sec;
   }
   const email = h('input', { type: 'email', placeholder: 'you@email.com', autocomplete: 'email' });
-  const code = h('input', { inputmode: 'numeric', placeholder: '6-digit code', autocomplete: 'one-time-code' });
-  const step2 = h('div', { hidden: true },
-    h('label', {}, 'Code from email ', code),
-    h('button', { class: 'add', onclick: async () => {
-      try { await verifyCode(email.value.trim(), code.value.trim()); toast('Signed in and synced'); renderSettings(); }
-      catch (e) { toast('That code did not work: ' + e.message); }
-    } }, 'Verify'));
+  const pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
   sec.append(
-    h('p', { class: 'hint' }, 'Sign in to back up your notes and sync them across devices. We email you a one-time code.'),
+    h('p', { class: 'hint' }, 'Sign in to back up your notes and sync them across devices.'),
     h('label', {}, 'Email ', email),
+    h('label', {}, 'Password ', pw),
     h('button', { class: 'add', onclick: async () => {
-      try { await sendCode(email.value.trim()); step2.hidden = false; toast('Code sent. Check your email.'); code.focus(); }
-      catch (e) { toast('Could not send code: ' + e.message); }
-    } }, 'Send code'),
-    step2);
+      try { await signIn(email.value.trim(), pw.value); toast('Signed in and synced'); renderSettings(); }
+      catch (e) { toast('Sign-in failed: ' + e.message); }
+    } }, 'Sign in'), ' ',
+    h('button', { class: 'add', onclick: async () => {
+      if (pw.value.length < 8) { toast('Use a password of at least 8 characters'); return; }
+      try { await signUp(email.value.trim(), pw.value); toast('Account created. Tap the link in your email once, then Sign in.'); }
+      catch (e) { toast('Could not create account: ' + e.message); }
+    } }, 'First time? Create account'));
   return sec;
 }
 

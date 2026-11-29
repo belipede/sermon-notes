@@ -27,20 +27,22 @@ export async function currentUser() {
   } catch { return null; }
 }
 
-// Email one-time code (works inside the home-screen app, unlike magic links on iPhone).
-export async function sendCode(email) {
+// Email + password sign-in (works inside the iPhone home-screen app).
+export async function signIn(email, password) {
   const c = await getClient();
-  const { error } = await c.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-  if (error) throw error;
-}
-
-export async function verifyCode(email, token) {
-  const c = await getClient();
-  const { error } = await c.auth.verifyOtp({ email, token, type: 'email' });
+  const { error } = await c.auth.signInWithPassword({ email, password });
   if (error) throw error;
   await db.putSetting('lastPull', 0);
   await db.putSetting('lastPush', 0);
   return syncNow();
+}
+
+// First time only. Supabase emails a confirmation link; tap it once, then sign in.
+export async function signUp(email, password) {
+  const c = await getClient();
+  const { data, error } = await c.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+  if (error) throw error;
+  return data;
 }
 
 export async function signOut() {

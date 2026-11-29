@@ -20,6 +20,6 @@ NKJV needs a free API.Bible key (scripture.api.bible) and the NKJV Bible ID from
 Any static server, e.g. `python3 -m http.server` then open http://localhost:8000.
 
 ## Roadmap
-- Cloud sync: code ready (js/sync.js, supabase/schema.sql); fill js/config.js to switch on
+- Cloud sync: Supabase (Tokyo, free). Sign in with email + password in Settings; supabase/schema.sql holds the table + security rules
 - AI summary and themes per sermon (Claude API via a server function)
 - Monthly and yearly rollups: done (📊 on the home screen). Next: PDF export of the year
