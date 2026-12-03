@@ -74,8 +74,10 @@ export function createSketchPad(block, onChange) {
     drawStrokes(ctx, block.strokes, canvas.width, canvas.height);
   }
 
+  // Only the strokes are saved (small and editable); images are drawn from them when exporting.
   function save() {
-    block.png = block.strokes.length ? canvas.toDataURL('image/png') : '';
+    delete block.png;
+    block.aspect = +(canvas.width / canvas.height).toFixed(3);
     onChange();
   }
 
@@ -107,6 +109,16 @@ export function drawStrokes(ctx, strokes, W, H) {
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+}
+
+// Draws a saved sketch to a PNG data URL (for PDF export).
+export function sketchToPng(block, width = 640) {
+  if (!block.strokes?.length) return block.png || '';
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = Math.round(width / (block.aspect || 1.27));
+  drawStrokes(c.getContext('2d'), block.strokes, c.width, c.height);
+  return c.toDataURL('image/png');
 }
 
 function button(label, onClick) {

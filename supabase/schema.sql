@@ -1,4 +1,5 @@
--- Run once in Supabase > SQL Editor.
+-- Full schema for a NEW Supabase project. Run once in Supabase > SQL Editor.
+-- An existing project: run the files in supabase/migrations/ instead, oldest first.
 create table if not exists public.notes (
   id          text primary key,
   user_id     uuid not null default auth.uid() references auth.users on delete cascade,
@@ -17,3 +18,5 @@ create policy "own notes" on public.notes
   with check (auth.uid() = user_id);
 
 grant select, insert, update, delete on public.notes to authenticated;
+
+-- Then run: supabase/migrations/2026-12-03-sync-v2-sharing-groundwork.sql
