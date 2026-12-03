@@ -1,13 +1,15 @@
 import { db, blankNote, newId } from './db.js';
+import { migrateNote, needsMigration } from './model.js';
+import { storePhoto, photoUrl, photoDataUrl } from './photos.js';
 import { lookup, TRANSLATIONS, parseRef } from './bible.js';
 import { createSketchPad, compressImage } from './sketch.js';
-import { syncConfigured, currentUser, signIn, signUp, signOut, syncNow, scheduleSync, recordDeletion, onSynced } from './sync.js';
+import { syncConfigured, currentUser, signIn, signUp, signOut, syncNow, scheduleSync, onSynced, onStatus, getProfile, saveProfile } from './sync.js';
 import { renderRollup } from './rollup.js';
 import { icon } from './icons.js';
 import { printNote, shareText, downloadMarkdown } from './export.js';
 
 const app = document.getElementById('app');
-let settings = { serviceTypes: ['Zone Service', 'Arrow Service', 'Main Service'], translation: 'NKJV', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
+let settings = { serviceTypes: ['Zone Service', 'Arrow Service', 'Main Service'], translation: 'NKJV', church: '', apiBibleKey: '', nkjvBibleId: '', customBibleId: '', font: 'hand', theme: 'light' };
 
 // ---------- helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -42,6 +44,33 @@ function toast(msg) {
   const t = h('div', { class: 'toast' }, msg);
   document.body.append(t);
   setTimeout(() => t.remove(), 2200);
+}
+
+// Sync dot: green synced, amber waiting/syncing, grey offline, red failed, hollow when not signed in.
+const STATUS_TEXT = {
+  synced: 'All notes synced', pending: 'notes waiting to sync', syncing: 'Syncing…', offline: 'Offline: notes are safe on this phone and will sync later',
+  error: 'Sync failed', 'signed-out': 'Not signed in: notes are only on this phone', local: 'Cloud sync is not set up',
+};
+function syncDot() {
+  const dot = h('span', { class: 'dot' });
+  const count = h('span', { class: 'dot-n' });
+  let state = { status: 'local' };
+  const btn = h('button', { class: 'icon-btn sync-dot', 'aria-label': 'Sync status', onclick: async () => {
+    if (state.status === 'signed-out' || state.status === 'local') { location.hash = 'settings'; return; }
+    if (state.status === 'offline') { toast(STATUS_TEXT.offline); return; }
+    try { const r = await syncNow(); if (!r.skipped) toast(r.conflicts ? `Synced. ${r.conflicts} conflict cop${r.conflicts > 1 ? 'ies' : 'y'} saved` : 'All notes synced'); }
+    catch (e) { toast('Sync failed: ' + e.message); }
+  } }, dot, count);
+  let shown = false;
+  const off = onStatus(s => {
+    if (btn.isConnected) shown = true; else if (shown) { off(); return; }
+    state = s;
+    btn.dataset.status = s.status;
+    count.textContent = (s.status === 'pending' || s.status === 'error') && s.pending ? String(s.pending) : '';
+    const label = s.status === 'pending' ? `${s.pending} ${STATUS_TEXT.pending}` : s.status === 'error' ? `${STATUS_TEXT.error}: ${s.error}` : STATUS_TEXT[s.status];
+    btn.title = label; btn.setAttribute('aria-label', label);
+  });
+  return btn;
 }
 
 function applyPrefs() {
@@ -86,9 +115,11 @@ async function renderList() {
     h('header', { class: 'top' },
       h('h1', {}, 'Sermon Notes'),
       h('div', {},
+        syncDot(),
         h('a', { class: 'icon-btn', href: '#rollup', 'aria-label': 'Monthly and yearly summary' }, icon('chart')),
         h('a', { class: 'icon-btn', href: '#settings', 'aria-label': 'Settings' }, icon('settings')))),
     h('div', { class: 'stats' }, `${thisYear.length} sermon${thisYear.length === 1 ? '' : 's'} in ${year}`),
+    await backupBanner(notes.length),
     h('input', { class: 'search', type: 'search', placeholder: 'Search notes, verses, speakers…', oninput: e => { query = e.target.value; draw(); } }),
     listEl,
     h('div', { class: 'fab-row' },
@@ -98,14 +129,27 @@ async function renderList() {
   draw();
 }
 
+// Shown when nothing has backed the notes up for 30 days (no cloud sync and no exported file).
+async function backupBanner(count) {
+  if (!count) return null;
+  const month = 30 * 24 * 3600 * 1000, now = Date.now();
+  const lastSync = (await currentUser()) ? (await db.getSetting('lastSyncedAt')) || 0 : 0;
+  const lastBackup = (await db.getSetting('lastBackupAt')) || 0;
+  if (now - lastSync < month || now - lastBackup < month) return null;
+  return h('a', { class: 'banner', href: '#settings' }, lastBackup
+    ? `Last backup was ${Math.floor((now - lastBackup) / 86400000)} days ago. Tap to sign in or export a copy.`
+    : 'Your notes are only on this phone. Tap to sign in or export a backup.');
+}
+
 async function createNote(type) {
-  const n = blankNote(type);
+  const n = blankNote(type, { church: settings.church });
   if (type === 'sermon') {
     // Prefill speaker/service from the most recent sermon to save typing.
     const last = (await db.allNotes()).filter(x => x.type === 'sermon').sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (last && !settings.serviceTypes.length) n.service = last.service;
   }
-  await db.putNote(n);
+  await db.saveNote(n);
+  scheduleSync();
   location.hash = 'note/' + n.id;
 }
 
@@ -124,7 +168,7 @@ async function renderEditor(id) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       note.updatedAt = Date.now();
-      await db.putNote(note);
+      await db.saveNote(note);
       status.textContent = 'Saved';
       scheduleSync();
     }, 500);
@@ -248,16 +292,20 @@ async function renderEditor(id) {
       remove);
     if (b.kind === 'text') return h('div', { class: 'block text' }, move, grow({ placeholder: 'Write freely…', ...bind(b, 'text') }));
     if (b.kind === 'sketch') return h('div', { class: 'block' }, move, createSketchPad(b, save));
-    if (b.kind === 'photo') return h('figure', { class: 'block photo' }, move,
-      h('img', { src: b.photo, alt: b.caption || 'Photo' }),
+    if (b.kind === 'photo') {
+      const img = h('img', { alt: b.caption || 'Photo' });
+      photoUrl(b).then(src => { if (src) img.src = src; else img.alt = 'Photo not on this phone yet. Sign in to load it.'; });
+      return h('figure', { class: 'block photo' }, move, img,
       h('input', { class: 'caption', placeholder: 'Caption', ...bind(b, 'caption') }));
+    }
   }
   function drawBlocks() { blocksEl.replaceChildren(...note.blocks.map(blockEl)); }
   drawBlocks();
   const photoInput = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      note.blocks.push({ id: newId(), kind: 'photo', photo: await compressImage(f), caption: '' });
+      const photoId = await storePhoto(await compressImage(f));
+      note.blocks.push({ id: newId(), kind: 'photo', photoId, caption: '' });
       drawBlocks(); save();
     } catch { toast("Couldn't load that photo"); }
     e.target.value = '';
@@ -329,6 +377,8 @@ async function renderEditor(id) {
 
   // Tags + AI placeholder
   const tagsSec = h('section', { class: 'sec' },
+    isSermon && h('h2', {}, icon('book'), 'Church'),
+    isSermon && h('input', { placeholder: 'Church name', ...bind(note, 'church') }),
     h('h2', {}, icon('layers'), 'Series'),
     h('input', { placeholder: 'e.g. Hebrews: Better', ...bind(note, 'series') }),
     h('h2', {}, icon('tag'), 'Tags'),
@@ -377,14 +427,14 @@ async function renderEditor(id) {
     document.body.append(sheet);
   } }, icon('share'));
   const delBtn = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete note', onclick: async () => {
-    if (confirm('Delete this whole note? This cannot be undone.')) { await db.deleteNote(note.id); await recordDeletion(note.id); location.hash = ''; }
+    if (confirm('Delete this whole note? This cannot be undone.')) { await db.removeNote(note.id); scheduleSync(500); location.hash = ''; }
   } }, icon('trash'));
 
   app.replaceChildren(
     h('header', { class: 'top' },
       h('a', { class: 'icon-btn', href: '#', 'aria-label': 'Back' }, icon('back')),
       status,
-      h('div', {}, exportBtn, styleBtn, delBtn)),
+      h('div', {}, syncDot(), exportBtn, styleBtn, delBtn)),
     page);
   window.scrollTo(0, 0);
 }
@@ -393,18 +443,35 @@ async function renderEditor(id) {
 async function renderSettings() {
   const bind = key => ({ value: settings[key] || '', oninput: e => { settings[key] = e.target.value; db.putSetting('prefs', settings); } });
   const exportBtn = h('button', { class: 'add', onclick: async () => {
-    const data = JSON.stringify({ exportedAt: new Date().toISOString(), notes: await db.allNotes() }, null, 1);
+    // A full backup: notes plus their photos, so it can rebuild everything on its own.
+    const notes = await db.allNotes();
+    const photos = {};
+    for (const n of notes) for (const b of n.blocks) if (b.kind === 'photo' && b.photoId) photos[b.photoId] = await photoDataUrl(b);
+    const data = JSON.stringify({ exportedAt: new Date().toISOString(), format: 2, notes, photos }, null, 1);
+    await db.putSetting('lastBackupAt', Date.now());
     const a = h('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: `sermon-notes-${new Date().toISOString().slice(0, 10)}.json` });
     a.click();
   } }, 'Export all notes (JSON)');
   const importInput = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      const { notes } = JSON.parse(await f.text());
-      for (const n of notes) await db.putNote(n);
-      toast(`Imported ${notes.length} notes`);
+      const { notes, photos = {} } = JSON.parse(await f.text());
+      if (!Array.isArray(notes)) throw new Error('bad file');
+      let added = 0, skipped = 0;
+      for (const raw of notes) {
+        const { note, photos: inline } = migrateNote(raw, { church: settings.church });
+        // Never overwrite a newer copy already on this phone.
+        const local = await db.getNote(note.id);
+        if (local && (local.updatedAt || 0) >= (note.updatedAt || 0)) { skipped++; continue; }
+        for (const p of inline) await storePhoto(p.dataUrl, p.id);
+        for (const b of note.blocks) if (b.photoId && photos[b.photoId]) await storePhoto(photos[b.photoId], b.photoId);
+        await db.saveNote(note);
+        added++;
+      }
+      toast(`Imported ${added} note${added === 1 ? '' : 's'}${skipped ? `, kept ${skipped} newer cop${skipped === 1 ? 'y' : 'ies'} already here` : ''}`);
       scheduleSync(500);
     } catch { toast("That file isn't a valid export"); }
+    e.target.value = '';
   } });
 
   app.replaceChildren(
@@ -419,6 +486,10 @@ async function renderSettings() {
         h('label', {}, 'Theme ',
           h('select', { onchange: e => { settings.theme = e.target.value; applyPrefs(); db.putSetting('prefs', settings); } },
             ['light', 'dark'].map(t => h('option', { value: t, selected: settings.theme === t }, t === 'light' ? 'Paper' : 'Dark (for service)'))))),
+      h('section', { class: 'sec' },
+        h('h2', {}, 'Church'),
+        h('p', { class: 'hint' }, 'Added to new sermon notes. Church, date and service together will later match your notes with friends\' notes on the same sermon.'),
+        h('input', { placeholder: 'Church name', ...bind('church') })),
       h('section', { class: 'sec' },
         h('h2', {}, 'Service types'),
         h('p', { class: 'hint' }, 'One per line. The first one is the default for new sermons.'),
@@ -447,9 +518,17 @@ async function accountSection() {
   if (user) {
     const last = await db.getSetting('lastSyncedAt');
     const info = h('p', { class: 'hint' }, `Signed in as ${user.email}. Last synced: ${last ? new Date(last).toLocaleString('en-SG') : 'never'}.`);
+    const nameInput = h('input', { placeholder: 'How friends will see you', autocomplete: 'name' });
+    getProfile().then(p => { nameInput.value = p?.display_name || ''; }).catch(() => {});
+    let nameTimer;
+    nameInput.addEventListener('input', () => {
+      clearTimeout(nameTimer);
+      nameTimer = setTimeout(() => saveProfile({ display_name: nameInput.value.trim() }).catch(e => toast('Could not save name: ' + e.message)), 800);
+    });
     sec.append(info,
+      h('label', {}, 'Display name ', nameInput),
       h('button', { class: 'add', onclick: async () => {
-        try { const r = await syncNow(); toast(r.skipped ? 'Offline: will sync later' : `Synced (${r.pushed} up, ${r.pulled} down)`); renderSettings(); }
+        try { const r = await syncNow(); toast(r.skipped ? 'Offline: will sync later' : `Synced (${r.pushed} up, ${r.pulled} down${r.conflicts ? `, ${r.conflicts} conflict copies` : ''})`); renderSettings(); }
         catch (e) { toast('Sync failed: ' + e.message); }
       } }, 'Sync now'), ' ',
       h('button', { class: 'add', onclick: async () => { if (confirm('Sign out? Notes stay on this phone.')) { await signOut(); renderSettings(); } } }, 'Sign out'));
@@ -473,12 +552,30 @@ async function accountSection() {
   return sec;
 }
 
+// Upgrades notes saved by older versions of the app (moves photos out, adds version numbers).
+async function migrateAll() {
+  for (const n of await db.allNotes()) {
+    if (!needsMigration(n)) continue;
+    const { note, photos } = migrateNote(n, { church: settings.church });
+    for (const p of photos) await storePhoto(p.dataUrl, p.id);
+    await db.saveNote(note);
+  }
+}
+
 // ---------- boot ----------
 (async () => {
   settings = { ...settings, ...((await db.getSetting('prefs')) || {}) };
   applyPrefs();
+  // Ask the browser not to clear this app's storage when the phone is low on space.
+  navigator.storage?.persist?.().catch(() => {});
+  await migrateAll();
   route();
-  onSynced(({ pulled }) => { if (pulled && !location.hash.startsWith('#note/')) route(); });
+  onSynced(({ changed = [] }) => {
+    if (!changed.length) return;
+    const open = location.hash.startsWith('#note/') ? location.hash.slice(6) : null;
+    // Redraw if the list may have changed, or the open note was updated from another device.
+    if (!open || changed.includes(open)) route();
+  });
   syncNow().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
 })();

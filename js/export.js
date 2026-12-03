@@ -1,4 +1,6 @@
 // Per-note export: PDF (via print), share as text, or download as a Markdown file.
+import { photoUrl } from './photos.js';
+import { sketchToPng } from './sketch.js';
 const fmt = iso => iso ? new Date(iso + 'T00:00').toLocaleDateString('en-SG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
 const has = s => s && String(s).trim();
 
@@ -66,15 +68,16 @@ export async function shareText(n) {
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // Builds a clean printable page and opens the print sheet (on iPhone: Print, then Share > Save to Files for a PDF).
-export function printNote(n) {
+export async function printNote(n) {
   const sec = (title, body) => body ? `<section><h2>${title}</h2>${body}</section>` : '';
   const songs = (n.setlist || []).filter(s => has(s.song));
   const verses = (n.verses || []).map(v => `<div class="pv"><h3>${esc(v.ref)} <small>${esc(v.translation || '')}</small></h3>
     ${has(v.text) ? `<blockquote>${esc(v.text)}</blockquote>` : ''}
     <ul>${(v.points || []).filter(has).map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>`).join('');
-  const blocks = (n.blocks || []).map(b => b.kind === 'text' ? (has(b.text) ? `<p class="pre">${esc(b.text)}</p>` : '')
-    : b.kind === 'photo' ? `<figure><img src="${b.photo}"><figcaption>${esc(b.caption || '')}</figcaption></figure>`
-    : b.png ? `<figure><img src="${b.png}"></figure>` : '').join('');
+  const srcs = await Promise.all((n.blocks || []).map(b => b.kind === 'photo' ? photoUrl(b) : b.kind === 'sketch' ? sketchToPng(b) : ''));
+  const blocks = (n.blocks || []).map((b, i) => b.kind === 'text' ? (has(b.text) ? `<p class="pre">${esc(b.text)}</p>` : '')
+    : b.kind === 'photo' ? (srcs[i] ? `<figure><img src="${esc(srcs[i])}"><figcaption>${esc(b.caption || '')}</figcaption></figure>` : '')
+    : srcs[i] ? `<figure><img src="${esc(srcs[i])}"></figure>` : '').join('');
   const take = (n.takeaways || []).filter(has);
   const cgm = (n.cgm || []).filter(c => has(c.q) || has(c.mine) || has(c.shared));
   const refs = (n.references || []).filter(r => has(r.label) || has(r.url));

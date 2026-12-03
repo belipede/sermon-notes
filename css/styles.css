@@ -248,3 +248,20 @@ button { cursor: pointer; }
 .ref .open { display: inline-flex; align-items: center; }
 .ref .open .ico { width: 18px; height: 18px; }
 .sketch-tools button .ico { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; }
+
+/* Sync status dot */
+.sync-dot { gap: 4px; min-width: 36px; }
+.sync-dot .dot { width: 12px; height: 12px; border-radius: 50%; background: #9aa39a; box-shadow: 0 0 0 2px var(--desk); }
+.sync-dot[data-status="synced"] .dot { background: #2e7d32; }
+.sync-dot[data-status="pending"] .dot, .sync-dot[data-status="syncing"] .dot { background: #e0a100; }
+.sync-dot[data-status="syncing"] .dot { animation: pulse 1s ease-in-out infinite; }
+.sync-dot[data-status="offline"] .dot { background: #9aa39a; }
+.sync-dot[data-status="error"] .dot { background: #b3261e; }
+.sync-dot[data-status="signed-out"] .dot, .sync-dot[data-status="local"] .dot { background: transparent; border: 2px solid #9aa39a; }
+.sync-dot .dot-n { font: 13px var(--clean); color: var(--ink-soft); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* Backup reminder */
+.banner { display: block; margin: 8px 16px 0; padding: 8px 12px; border-radius: 10px; background: #fff3cd; color: #6b4e00;
+  font: 15px/1.35 var(--clean); text-decoration: none; }
+body[data-theme="dark"] .banner { background: #3a3120; color: #f0d99a; }

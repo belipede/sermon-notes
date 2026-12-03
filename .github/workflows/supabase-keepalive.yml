@@ -1,0 +1,21 @@
+# Supabase pauses free projects after about a week with no activity.
+# This makes one small read every 3 days so sync keeps working during weeks away.
+# It uses only the public (publishable) key that is already in js/config.js; it can read nothing private.
+name: Supabase keep-alive
+on:
+  schedule:
+    - cron: '17 2 */3 * *'   # 10:17 AM Singapore time, every 3 days
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping the database
+        run: |
+          URL=https://zobprshydbcawnynvkow.supabase.co
+          KEY=sb_publishable_31LBqzX9sbbRsKPqKEQZkQ_ZGHhY0ai
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/rest/v1/notes?select=id&limit=1" -H "apikey: $KEY")
+          echo "Supabase answered $code"
+          test "$code" = 200
